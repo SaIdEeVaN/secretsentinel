@@ -20,7 +20,6 @@ SaIdEeVaN/osprep
 # Forks of other projects (public):
 SaIdEeVaN/drsivakumardhandapani
 SaIdEeVaN/CDF-MINI-PROJECT
-SaIdEeVaN/Data-Structure-using-C-Notes
 
 # Private (needs SECRETSENTINEL_REPO_READ_TOKEN):
 SaIdEeVaN/BIC-REC_Site
