@@ -16,12 +16,6 @@ SaIdEeVaN/task-manager
 SaIdEeVaN/ecommerce-store
 SaIdEeVaN/PUC_Project
 SaIdEeVaN/osprep
-SaIdEeVaN/Network-Security-Lab-Record
-SaIdEeVaN/Computer-Networks-Record-
-SaIdEeVaN/OOPS-Using-Java-Record
-SaIdEeVaN/Cryptography-Lab-Record
-SaIdEeVaN/Data-Structures-Record-
-SaIdEeVaN/PUC
 
 # Forks of other projects (public):
 SaIdEeVaN/drsivakumardhandapani
