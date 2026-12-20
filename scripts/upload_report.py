@@ -9,8 +9,11 @@
   `secretsentinel check|scan --format json`; it contains rule IDs and
   locations only, never secret values. The server rejects anything else.
 * The token is read from the environment and is never printed.
-* Free hosting tiers sleep when idle, so connection errors and 502/503/504
-  responses are retried with back-off while the service wakes up.
+* Free hosting tiers sleep when idle, so connection errors and 429/502/503/504
+  responses are retried with back-off while the service wakes up. Render's
+  edge answers 429 to a sleeping free service when several requests arrive at
+  once (the fleet scan uploads four at a time); a Retry-After header, when
+  sent, sets the wait.
 * Standard library only, so it runs in the minimal CI environment.
 * With --fail-on-new-blocking the script exits 4 when the dashboard reports
   blocking findings this repository has never had before. The workflow run
@@ -31,7 +34,8 @@ from urllib.parse import urlparse
 
 SCHEMA = "secretsentinel-report/v1"
 INGEST_PATH = "/api/v1/ingest/scan-summary"
-RETRY_STATUSES = {502, 503, 504}
+RETRY_STATUSES = {429, 502, 503, 504}
+MAX_RETRY_AFTER = 120.0
 EXIT_NEW_BLOCKING = 4
 
 
@@ -60,10 +64,19 @@ def load_report(path: str, repository: str | None) -> dict:
     return report
 
 
+def _retry_after(value: str | None) -> float:
+    """Seconds from a Retry-After header given in seconds; 0 if absent or a date."""
+    try:
+        return min(max(float(value), 0.0), MAX_RETRY_AFTER) if value else 0.0
+    except ValueError:
+        return 0.0
+
+
 def post(url: str, token: str, report: dict, attempts: int, timeout: int, wait: float) -> tuple[int, dict]:
     body = json.dumps(report).encode("utf-8")
     last_error = "no attempt made"
     for attempt in range(1, attempts + 1):
+        retry_after = 0.0
         request = urllib.request.Request(
             url,
             data=body,
@@ -81,10 +94,11 @@ def post(url: str, token: str, report: dict, attempts: int, timeout: int, wait: 
                     payload = {}
                 return exc.code, payload
             last_error = f"HTTP {exc.code}"
+            retry_after = _retry_after(exc.headers.get("Retry-After") if exc.headers else None)
         except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
             last_error = type(exc).__name__
         if attempt < attempts:
-            delay = wait * attempt
+            delay = max(wait * attempt, retry_after)
             print(f"upload_report: dashboard not ready ({last_error}); retrying in {delay:.0f}s "
                   f"(attempt {attempt}/{attempts})", file=sys.stderr)
             time.sleep(delay)

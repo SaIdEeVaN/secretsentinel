@@ -64,6 +64,19 @@ def test_retries_while_waking_then_uploads(server, report, monkeypatch, capsys):
     assert "Uploaded" in out.out and TOKEN not in out.out + out.err
 
 
+def test_retries_when_the_host_answers_429_while_waking(server, report, monkeypatch):
+    monkeypatch.setenv("SECRETSENTINEL_INGEST_TOKEN", TOKEN)
+    server["responses"] = [(429, {}), (429, {})]
+    rc = upload_report.main([str(report), "--url", server["url"], "--wait", "0.01"])
+    assert rc == 0 and len(server["requests"]) == 3
+
+
+@pytest.mark.parametrize("value, expected", [(None, 0.0), ("", 0.0), ("7", 7.0), ("-3", 0.0), ("9999", 120.0),
+                                             ("Wed, 21 Oct 2026 07:28:00 GMT", 0.0)])
+def test_retry_after_is_read_in_seconds_and_capped(value, expected):
+    assert upload_report._retry_after(value) == expected
+
+
 def test_rejected_token_fails_without_echoing_it(server, report, monkeypatch, capsys):
     monkeypatch.setenv("SECRETSENTINEL_INGEST_TOKEN", TOKEN)
     server["responses"] = [(401, {"error": {"code": "UNAUTHORIZED", "message": "Authentication is required."}})]
