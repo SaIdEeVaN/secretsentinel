@@ -60,3 +60,21 @@ Workflow permissions are `contents: read`, checkout credentials are not retained
 Gitleaks is downloaded with SHA-256 verification, and the gate uses no artifact
 upload. Reports include file locations and commit IDs, so treat even sanitized
 reports as potentially sensitive metadata.
+
+## Code and dependency scan
+
+`code-dependency-scan.yml` runs on pull requests, pushes to `main` and weekly.
+Results appear under **Security → Code scanning**. It uses no repository secrets.
+
+- **`codeql (…)`** checks the Python, JavaScript and workflow code with GitHub's
+  `security-extended` queries. The job itself passes when the analysis completes;
+  GitHub adds a separate **CodeQL** check that fails a pull request introducing
+  new high-severity alerts.
+- **`dependency-scan`** runs a pinned, checksum-verified Trivy over both npm
+  lockfiles (development packages included), the CI requirements file and the
+  backend's version ranges as pip would resolve them today. It fails on high or
+  critical findings in the backend or dashboard, or if a manifest was not read.
+  Findings in `contracts/` (optional local Hardhat tooling, not shipped) are
+  reported but do not fail the job.
+
+To make them block merges, add these checks to the ruleset described above.

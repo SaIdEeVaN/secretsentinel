@@ -29,6 +29,7 @@ sample-repos/
 tools/
 safe-report*.json
 *.sarif
+backend/requirements-resolved.txt
 
 # OS / editors
 .DS_Store
