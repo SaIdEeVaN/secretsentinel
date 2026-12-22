@@ -33,6 +33,8 @@ jobs:
     name: codeql (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false" # temporary: report on the whole code base once
     permissions:
       contents: read
       security-events: write # upload results to code scanning
