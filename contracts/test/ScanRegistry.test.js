@@ -1,7 +1,10 @@
 // Acceptance tests for the optional ScanRegistry contract (PRD 15.5).
-const assert = require("node:assert/strict");
-const { createHash } = require("node:crypto");
-const { ethers } = require("hardhat");
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { beforeEach, describe, it } from "node:test";
+import { network } from "hardhat";
+
+const { ethers } = await network.create();
 
 const digestOf = (text) => "0x" + createHash("sha256").update(text).digest("hex");
 
