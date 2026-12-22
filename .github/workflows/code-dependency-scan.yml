@@ -1,0 +1,121 @@
+name: Code and dependency scan
+
+# codeql           SAST for the Python backend, the dashboard and contract scripts
+#                  (JavaScript) and the workflows themselves. Findings go to the
+#                  Security tab and are annotated on pull requests.
+# dependency-scan  Trivy checks every locked or resolved package, development
+#                  packages included, against known vulnerabilities.
+#
+# Secrets are covered by secret-scan.yml. See docs/CI_SETUP.md.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "37 3 * * 1" # weekly: new advisories and queries appear without a push
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-dependency-scan-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_VERSION: "0.77.0"
+  # SHA-256 of trivy_0.77.0_Linux-64bit.tar.gz from the official release checksums.
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+
+jobs:
+  codeql:
+    name: codeql (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write # upload results to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  dependency-scan:
+    name: dependency-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write # upload results to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned Trivy (checksum verified)
+        run: |
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+            -o "$RUNNER_TEMP/$archive" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$archive"
+          echo "$TRIVY_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/bin" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # pyproject.toml only has version ranges. Resolve them to the versions an
+      # install would get today; nothing is installed and no project code runs.
+      - name: Resolve backend dependencies
+        run: python scripts/resolve_backend_deps.py backend/pyproject.toml backend/requirements-resolved.txt
+
+      - name: Scan all dependencies
+        shell: bash
+        run: |
+          scan() {
+            trivy fs --scanners vuln --include-dev-deps --skip-version-check --disable-telemetry \
+              --file-patterns 'pip:requirements-(ci|resolved)\.txt$' "$@" .
+          }
+          scan --format json --output "$RUNNER_TEMP/trivy.json"
+          # Fail closed: every manifest must have been read, or "no findings" means nothing.
+          for manifest in backend/requirements-ci.txt backend/requirements-resolved.txt frontend/package-lock.json contracts/package-lock.json; do
+            jq -e --arg m "$manifest" 'any(.Results[]?; .Target == $m and (.Packages | length) > 0)' "$RUNNER_TEMP/trivy.json" > /dev/null \
+              || { echo "::error::$manifest was not scanned"; exit 1; }
+          done
+          # Not "trivy convert": that writes a base path GitHub cannot map to the repository.
+          scan --skip-db-update --format sarif --output "$RUNNER_TEMP/trivy.sarif"
+          {
+            echo '```'
+            trivy convert --format table --table-mode detailed "$RUNNER_TEMP/trivy.json"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/trivy.sarif
+          category: trivy
+
+      # contracts/ is optional local Hardhat tooling that ships nowhere: its
+      # findings are reported above but do not block.
+      - name: Fail on high or critical findings in the backend or dashboard
+        run: |
+          jq -r '.Results[]? | select(.Target | startswith("contracts/") | not) | .Target as $t | .Vulnerabilities[]?
+            | select(.Severity == "HIGH" or .Severity == "CRITICAL")
+            | "::error::\($t): \(.PkgName) \(.InstalledVersion) \(.VulnerabilityID) (\(.Severity)), fixed in \(.FixedVersion // "no release yet")"' \
+            "$RUNNER_TEMP/trivy.json" > "$RUNNER_TEMP/blocking.txt"
+          cat "$RUNNER_TEMP/blocking.txt"
+          [[ ! -s "$RUNNER_TEMP/blocking.txt" ]]
