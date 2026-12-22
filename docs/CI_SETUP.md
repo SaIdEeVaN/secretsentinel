@@ -69,7 +69,8 @@ Results appear under **Security → Code scanning**. It uses no repository secre
 - **`codeql (…)`** checks the Python, JavaScript and workflow code with GitHub's
   `security-extended` queries. The job itself passes when the analysis completes;
   GitHub adds a separate **CodeQL** check that fails a pull request introducing
-  new high-severity alerts.
+  new high-severity alerts. Pull requests report on changed lines only; the runs on
+  `main` and the weekly run cover the whole code base.
 - **`dependency-scan`** runs a pinned, checksum-verified Trivy over both npm
   lockfiles (development packages included), the CI requirements file and the
   backend's version ranges as pip would resolve them today. It fails on high or
